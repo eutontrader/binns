@@ -79,7 +79,7 @@
   <!-- ==================== STICKY TOP NAVIGATION BAR ==================== -->
   <header class="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
     <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
-      
+
       <!-- Brand Logo & Mobile Sidebar Toggle -->
       <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button id="mobileMenuBtn" class="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Toggle Syllabus Sidebar">
@@ -244,6 +244,9 @@
     let currentTopicSlug = 'algebra-2';
     let projectorMode = false;
 
+    // Student Pro membership & preview toggle (persisted for testing locked vs. unlocked states)
+    let isProUser = localStorage.getItem('cee-pro-preview') === 'true';
+
     // Math interactive lab state
     let quadProblem = { a: 1, b: -5, c: 6, r1: 2, r2: 3 };
     const mathPracticeBank = [
@@ -264,15 +267,58 @@
       'tt-4-count': '5', 'tt-4-total': '10', 'tt-4-out': '10'
     };
 
+    // State for Section 1 Pro Mini-Game & Interactive Activity
+    let iposGameState = {
+      score: 0,
+      round: 0,
+      answered: false,
+      lastCorrect: null
+    };
+
+    const iposGameChallenges = [
+      {
+        prompt: 'A Caribbean supermarket uses handheld scanners on items and thermal receipts at checkout, while backing up nightly sales logs to a cloud server.',
+        stage: 'STORAGE (Cloud vs. Local)',
+        options: [
+          'Remote servers over the Internet vs. on-site/local drives',
+          'Converting printed cheques using magnetic ink',
+          'Drawing large architectural blueprints on rolls',
+          'Adjusting monitor brightness with physical buttons'
+        ],
+        ans: 0,
+        explain: 'SO 5: Cloud storage stores data on remote servers accessed via the Internet, whereas local storage resides on local/on-premises media.'
+      },
+      {
+        prompt: 'A bank processes thousands of cheques rapidly by reading magnetic iron-oxide characters along the bottom edge.',
+        stage: 'INPUT DEVICE (SO 6)',
+        options: ['OMR (Optical Mark Reader)', 'MICR (Magnetic Ink Character Recognition)', 'Joystick', 'Plotter'],
+        ans: 1,
+        explain: 'SO 6: MICR reads special magnetic ink characters—standard on bank cheques for speed and security.'
+      },
+      {
+        prompt: 'A microwave oven timer and a modern car ignition controller run dedicated firmware inside a larger machine.',
+        stage: 'COMPUTER TYPE (SO 2)',
+        options: ['Supercomputer', 'Mainframe', 'Embedded Device', 'Desktop Workstation'],
+        ans: 2,
+        explain: 'SO 2: Embedded devices are special-purpose systems built into larger equipment (such as microwaves, car ignition systems, or answering machines).'
+      },
+      {
+        prompt: 'A student is grading multiple-choice answer sheets marked with pencil circles.',
+        stage: 'INPUT DEVICE (SO 6)',
+        options: ['OMR (Optical Mark Reader)', 'Webcam', 'Plotter', 'Magnetic Tape'],
+        ans: 0,
+        explain: 'SO 6: OMR detects the presence or absence of marks (such as shaded bubbles) on forms.'
+      }
+    ];
+
     // =========================================================================
     // 2. COMPLETE SYLLABUS STRUCTURE
-    //    Add new subjects, modules, or topic slugs here as the syllabus grows.
     // =========================================================================
     const syllabusData = {
       math: {
         slug: 'mathematics',
         name: 'CSEC® Mathematics',
-        progressOverride: null, // Set a number (0-100) to override computed progress
+        progressOverride: null,
         defaultModule: 'module-2',
         defaultTopic: 'algebra-2',
         modules: [
@@ -330,8 +376,8 @@
             slug: 'section-1',
             title: 'Section 1: Computer Fundamentals & Info Processing',
             topics: [
-              { slug: 'hardware-and-software', name: 'Hardware, Software & I-P-O-S' },
-              { slug: 'data-validation-and-verification', name: 'Data Validation & Verification' }
+              { slug: 'hardware-and-software', name: 'Computer Fundamentals (SO 1–10 & Info Bridge)' },
+              { slug: 'data-validation-and-verification', name: 'Info Processing, Validation & Files (SO 11–15)' }
             ]
           },
           {
@@ -404,29 +450,37 @@
 
     // =========================================================================
     // 3. CENTRAL CONTENT & COMPONENT REGISTRY
-    //    Keyed by: contentRegistry[subject][moduleSlug][topicSlug]
-    //    Supported component keys per topic (ALL OPTIONAL):
-    //      - objectives:     string[]
-    //      - conceptSummary: { title, bodyHtml }
-    //      - workedSteps:    { title, equationHtml?, steps: [{ heading, bodyHtml }] }
-    //      - interactiveLab: { type: 'renderer', rendererId: string } | { type: 'custom', html: string }
-    //      - checkpointQuiz: Array<{ q, opts: string[], ans: number, explanation?: string }>
-    //      - lessonPlan:     { duration, alignment?, segments: [{ time, title, description }], boardNotes?, differentiation?, resources? }
-    //      - cheatSheet:     { title, items: [{ label, code?, detailHtml? }] } | { customHtml: string }
-    //      - downloads:      Array<{ title, meta, badge, badgeStyle?, action: 'toast'|'pricing'|'url', target?: string }>
     // =========================================================================
     const contentRegistry = {
       math: {},
       it: {}
     };
 
-    // Custom interactive lab renderer hooks (register new labs here by ID)
     const labRenderers = {
       'quadratic-stepsolver': () => renderQuadraticStepSolverLab(),
       'trace-table-lab': () => renderTraceTableLab()
     };
 
-    // Subject-level default fallbacks (used when a topic hasn't added its own yet)
+    // Registry for Pro-gated modules (games, interactive activities, past-paper solutions)
+    // Keyed by: proModulesRegistry[subject][moduleSlug][topicSlug]
+    const proModulesRegistry = {
+      math: {},
+      it: {}
+    };
+
+    function registerProModule(subject, moduleSlug, topicSlug, proConfig) {
+      if (!proModulesRegistry[subject]) proModulesRegistry[subject] = {};
+      if (!proModulesRegistry[subject][moduleSlug]) proModulesRegistry[subject][moduleSlug] = {};
+      proModulesRegistry[subject][moduleSlug][topicSlug] = {
+        ...(proModulesRegistry[subject][moduleSlug][topicSlug] || {}),
+        ...proConfig
+      };
+    }
+
+    function getProModule(subject, moduleSlug, topicSlug) {
+      return proModulesRegistry[subject]?.[moduleSlug]?.[topicSlug] || null;
+    }
+
     const subjectDefaults = {
       math: {
         cheatSheet: {
@@ -464,54 +518,47 @@
       },
       it: {
         cheatSheet: {
-          title: 'Flowchart Symbols Guide',
+          title: 'Section 1 Quick Reference',
           customHtml: `
             <div class="space-y-2.5 text-xs">
-              <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                <div class="w-10 h-5 rounded-full border-2 border-teal-600 bg-teal-50 dark:bg-teal-950 shrink-0"></div>
-                <div><strong class="text-slate-900 dark:text-white block">Oval (Terminator)</strong><span class="text-slate-500 dark:text-slate-400">Start / Stop</span></div>
+              <div class="p-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/40 border border-teal-100 dark:border-teal-900">
+                <span class="text-teal-700 dark:text-teal-400 block font-semibold">Storage Scale (SO 3)</span>
+                <code class="font-mono text-slate-900 dark:text-white">8 bits = 1 Byte · 1024 B = 1 KB · 1024 KB = 1 MB · 1024 MB = 1 GB · 1024 GB = 1 TB</code>
               </div>
-              <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                <div class="w-10 h-5 border-2 border-slate-600 dark:border-slate-400 bg-white dark:bg-slate-900 shrink-0"></div>
-                <div><strong class="text-slate-900 dark:text-white block">Rectangle (Process)</strong><span class="text-slate-500 dark:text-slate-400">Calculations / Assignment</span></div>
+              <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
+                <strong class="text-slate-900 dark:text-white block">IPOS Cycle (SO 4)</strong>
+                <span class="text-slate-600 dark:text-slate-300">Input → Processing → Output ↔ Storage</span>
               </div>
-              <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                <div class="w-10 h-5 border-2 border-indigo-600 bg-indigo-50 dark:bg-indigo-950 -skew-x-12 shrink-0"></div>
-                <div><strong class="text-slate-900 dark:text-white block">Parallelogram (I/O)</strong><span class="text-slate-500 dark:text-slate-400">Read / Input / Print</span></div>
-              </div>
-              <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
-                <div class="w-6 h-6 rotate-45 border-2 border-amber-600 bg-amber-50 dark:bg-amber-950 ml-2 mr-2 shrink-0"></div>
-                <div><strong class="text-slate-900 dark:text-white block">Diamond (Decision)</strong><span class="text-slate-500 dark:text-slate-400">Yes/No condition</span></div>
+              <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
+                <strong class="text-slate-900 dark:text-white block">Validation vs. Verification (SO 13–14)</strong>
+                <span class="text-slate-600 dark:text-slate-300">Validation = sensible/allowed rules (range, type, presence, format, length, consistency). Verification = accurate transfer (double entry, proofreading).</span>
               </div>
             </div>
           `
         },
         downloads: [
-          { title: 'Topic Summary Sheet', meta: 'PDF · 2 Pages', badge: 'Free', badgeStyle: 'emerald', action: 'toast', target: 'Downloading free Topic Summary Sheet (PDF)...' },
-          { title: 'Worksheet + Full Solutions', meta: 'PDF · 15 Practice Items', badge: 'Pro', badgeStyle: 'pro', action: 'pricing' },
-          { title: 'Editable Slide Outline', meta: 'PPTX / Google Slides', badge: 'Teacher Pro', badgeStyle: 'indigo', action: 'pricing' }
+          { title: 'Section 1 Study Notes Summary', meta: 'PDF · Free Starter Sheet', badge: 'Free', badgeStyle: 'emerald', action: 'toast', target: 'Downloading free Section 1 Summary Sheet (PDF)...' },
+          { title: 'CSEC® Theory Bank + Solutions', meta: 'PDF · Paper 01 & 02 Style', badge: 'Pro', badgeStyle: 'pro', action: 'pricing' },
+          { title: 'Teacher Lab & Booth Checklist', meta: 'DOCX / Slides', badge: 'Teacher Pro', badgeStyle: 'indigo', action: 'pricing' }
         ],
         lessonPlan: {
           duration: '60 minutes (Single Period)',
-          alignment: 'Aligned to CSEC® Information Technology Objectives',
+          alignment: 'Aligned to CSEC® IT Section 1 (CXC 30/G/SYLL 17, pp. 8–12)',
           segments: [
-            { time: '00–05 min', title: 'Warm-Up / Hook', description: 'Ask students to break a familiar everyday task into 4 clear input-process-output steps.' },
-            { time: '05–25 min', title: 'Direct Instruction', description: 'Present key concepts and model step-by-step execution on the projector.' },
-            { time: '25–48 min', title: 'Guided Practice', description: 'Have students complete an interactive dry-run or guided worksheet activity individually or in pairs.' },
-            { time: '48–55 min', title: 'Exit Ticket', description: 'Ask students to spot and fix one intentional mistake or state the final output of a short example.' }
+            { time: '00–05 min', title: 'Warm-Up / Hook', description: 'Compare a smartphone, an ATM, and a weather supercomputer on portability and processing power (SO 2).' },
+            { time: '05–25 min', title: 'Direct Instruction', description: 'Walk through the IPOS cycle (SO 4), RAM vs. ROM & secondary storage (SO 3), cloud vs. local storage (SO 5), and software/UI types (SO 7–8) using Projector Mode.' },
+            { time: '25–48 min', title: 'Guided Practice & Lab Activity', description: 'Work through storage conversions and system-spec suitability scenarios (SO 9), then inspect basic cable/monitor/cartridge/battery faults (SO 10).' },
+            { time: '48–55 min', title: 'Exit Ticket', description: 'Have students select an input device and a visual/audible output device for a given real-world scenario (SO 6) and distinguish data from information (SO 11).' }
           ],
-          boardNotes: 'Emphasize precise terminology (input vs. output, validation vs. verification, off-by-one errors).',
-          differentiation: 'Pair learners for peer debugging and provide bonus extension prompts for fast finishers.'
+          boardNotes: 'Distinguish volatile RAM from non-volatile ROM and secondary storage; clarify validation (reasonableness/rules) vs. verification (matching source/double entry).',
+          differentiation: 'Provide comparison tables for foundational learners; assign multi-criteria system specification trade-offs for extension.'
         }
       }
     };
 
     // =========================================================================
-    // 4. REGISTRY HELPER FUNCTIONS (Developer Ergonomics)
-    //    Use these anywhere below to incrementally add or update components!
+    // 4. REGISTRY HELPER FUNCTIONS
     // =========================================================================
-
-    /** Register or merge a full or partial topic content object */
     function registerTopicContent(subject, moduleSlug, topicSlug, patch) {
       if (!contentRegistry[subject]) contentRegistry[subject] = {};
       if (!contentRegistry[subject][moduleSlug]) contentRegistry[subject][moduleSlug] = {};
@@ -519,22 +566,18 @@
       contentRegistry[subject][moduleSlug][topicSlug] = { ...existing, ...patch };
     }
 
-    /** Add or update a single component (e.g. 'objectives', 'lessonPlan') on a topic */
     function mergeComponent(subject, moduleSlug, topicSlug, componentKey, value) {
       registerTopicContent(subject, moduleSlug, topicSlug, { [componentKey]: value });
     }
 
-    /** Register a custom interactive lab renderer by ID */
     function registerLabRenderer(rendererId, renderFn) {
       labRenderers[rendererId] = renderFn;
     }
 
-    /** Safely fetch a topic's registered content (returns empty object if none yet) */
     function getTopicContent(subject, moduleSlug, topicSlug) {
       return contentRegistry[subject]?.[moduleSlug]?.[topicSlug] || {};
     }
 
-    /** Count how many core student components are ready for a topic */
     function getTopicReadiness(subject, moduleSlug, topicSlug) {
       const coreKeys = ['objectives', 'conceptSummary', 'workedSteps', 'interactiveLab', 'checkpointQuiz'];
       const data = getTopicContent(subject, moduleSlug, topicSlug);
@@ -542,7 +585,6 @@
       return { readyCount, total: coreKeys.length, hasAny: readyCount > 0 || Boolean(data.lessonPlan) };
     }
 
-    /** Compute overall subject readiness percentage (unless progressOverride is set) */
     function computeSubjectProgress(subject) {
       const s = syllabusData[subject];
       if (typeof s.progressOverride === 'number') return s.progressOverride;
@@ -560,7 +602,7 @@
 
     // =========================================================================
     // 5. SEEDED TOPIC CONTENT
-    //    *** ADD NEW TOPIC OBJECTIVES, NOTES, LESSON PLANS, & QUIZZES HERE ***
+    //    *** SECTION 1 COMPUTER FUNDAMENTALS & PRO MODULES REGISTERED BELOW ***
     // =========================================================================
 
     // --- MATHEMATICS: Module 2 / Algebra 2 (Quadratic Equations) ---
@@ -601,19 +643,7 @@
         { q: '1. In 3x² - 7x + 2 = 0, what is the value of b?', opts: ['3', '-7', '7', '2'], ans: 1 },
         { q: '2. If Δ = b² - 4ac = 0, how many real roots does the equation have?', opts: ['0 real roots', '1 repeated real root', '2 distinct real roots', 'Infinite roots'], ans: 1 },
         { q: '3. What are the roots of (x + 4)(x - 1) = 0?', opts: ['4 and -1', '-4 and 1', '4 and 1', '-4 and -1'], ans: 1 }
-      ],
-      lessonPlan: {
-        duration: '60 minutes (Single Period)',
-        alignment: 'Aligned to CSEC® Mathematics Module 2 · Algebra',
-        segments: [
-          { time: '00–05 min', title: 'Warm-Up / Hook', description: 'Display 3 expressions on the board (e.g., x² - 9, x² + 5x + 6) and ask students to factorise them verbally in pairs.' },
-          { time: '05–25 min', title: 'Direct Instruction', description: 'Demonstrate the zero-product property (if A×B = 0, then A = 0 or B = 0). Walk through one factoring example and one Quadratic Formula example using Projector Mode.' },
-          { time: '25–48 min', title: 'Guided Practice', description: 'Switch to Student Mode to use the interactive Quadratic StepSolver on student devices or solve 3 problems together as a class.' },
-          { time: '48–55 min', title: 'Exit Ticket', description: 'Solve x² - 3x - 10 = 0 on a sticky note and state the y-intercept.' }
-        ],
-        boardNotes: 'Remind students that b includes its sign (e.g., in x² - 5x + 6, b = -5, not 5).',
-        differentiation: 'Scaffold factoring pairs for developing students; challenge advanced learners with leading coefficients a > 1.'
-      }
+      ]
     });
 
     // --- INFORMATION TECHNOLOGY: Section 7 / Problem-Solving & Program Design ---
@@ -635,32 +665,205 @@
         { q: '1. Which flowchart symbol represents a decision (Yes/No)?', opts: ['Oval', 'Rectangle', 'Parallelogram', 'Diamond'], ans: 3 },
         { q: '2. Which flowchart symbol is used for PRINT or READ?', opts: ['Parallelogram', 'Oval', 'Diamond', 'Circle'], ans: 0 },
         { q: '3. What is the main purpose of a trace table?', opts: ['To design a webpage', 'To dry-run an algorithm and check variable values', 'To store database records', 'To encrypt passwords'], ans: 1 }
+      ]
+    });
+
+    // =========================================================================
+    // SECTION 1: COMPUTER FUNDAMENTALS & INFORMATION PROCESSING (CXC 30/G/SYLL 17)
+    // Topic: it -> section-1 -> hardware-and-software (Free Notes + Pro Section)
+    // =========================================================================
+    registerTopicContent('it', 'section-1', 'hardware-and-software', {
+      objectives: [
+        '<strong>SO 1:</strong> Explain the concept, definition, and scope of Information Technology across individuals, businesses, and society.',
+        '<strong>SO 2:</strong> Distinguish among Supercomputers (e.g., Cray), Mainframes (e.g., IBM zEnterprise System), Desktop systems, Mobile devices (laptops, notebooks, netbooks, smartphones, tablets, game consoles), and Embedded devices (e.g., microwave, car ignition, answering machine controllers) by <em>processing speed</em>, <em>storage</em>, and <em>portability</em>.',
+        '<strong>SO 3:</strong> Explain the functions of major hardware components—input, CPU, primary memory (RAM and ROM), secondary storage (hard disk, magnetic tape, flash drive, memory card, CD, DVD, Blu-Ray), and output—and convert units of storage (bits, bytes, KB, MB, GB, TB).',
+        '<strong>SO 4:</strong> Explain how hardware components interrelate through the <strong>IPOS (Input–Processing–Output–Storage)</strong> cycle.',
+        '<strong>SO 5:</strong> Evaluate cloud storage vs. local storage using <em>capacity</em>, <em>cost</em>, <em>accessibility</em>, and <em>security</em>.',
+        '<strong>SO 6:</strong> Select suitable input devices (OMR, OCR, MICR, mouse, joystick, bar code reader, document scanner, light-pen, touch terminals, touch screens on tablets/POS/ATM, keyboard, digital camera, biometric systems, sensors, remote control, sound capture, pointing devices, webcam), visual output (monitors; laser, inkjet, dot matrix, thermal, plotters, 3D printers; microfilm), and audible output (speakers, headphones, earphones) for specified applications.',
+        '<strong>SO 7:</strong> Explain the roles of system software (Operating System, Utilities) and application software (general-purpose, special-purpose, integrated package; off-the-shelf, custom-written, customized).',
+        '<strong>SO 8:</strong> Discuss merits and trade-offs of hardware interfaces (touch screens, specialized keyboards) and software interfaces (command line, menu-driven, graphical user, touch).',
+        '<strong>SO 9:</strong> Evaluate system suitability for video gaming, web browsing, graphic design, video editing, and desktop publishing based on CPU, RAM, secondary storage, software, and I/O devices.',
+        '<strong>SO 10:</strong> Troubleshoot basic hardware faults (loose cables, improperly adjusted monitor controls, changing printer cartridges, loose/dead battery), with bridge links to Section 1 Information Processing (SO 11–15: data vs. information, document types, online reliability, validation vs. verification, and file access).'
       ],
-      lessonPlan: {
-        duration: '60 minutes (Single Period)',
-        alignment: 'Aligned to CSEC® IT Section 7 · Problem-Solving & Program Design',
-        segments: [
-          { time: '00–05 min', title: 'Warm-Up / Hook', description: 'Ask students to write 4 plain-English steps for calculating the average of 3 quiz scores.' },
-          { time: '05–25 min', title: 'Direct Instruction', description: 'Introduce the 4 core flowchart symbols, then model how to step through a WHILE-loop pseudocode line by line using a blank trace table.' },
-          { time: '25–48 min', title: 'Guided Practice', description: 'Switch to Student Mode so learners complete the interactive Pseudocode-to-Trace-Table Lab and verify their rows.' },
-          { time: '48–55 min', title: 'Exit Ticket', description: 'Trace a 3-iteration loop that adds 2 each time and write the final output value.' }
-        ],
-        boardNotes: 'Point out that total is updated BEFORE count is incremented inside the loop body.',
-        differentiation: 'Provide pre-labeled column headers for learners who need support; ask advanced students to convert the WHILE loop to a FOR loop.'
+      conceptSummary: {
+        title: 'Comprehensive CSEC® Study Notes — Section 1: Computer Fundamentals (SO 1–10)',
+        bodyHtml: `
+          <div class="space-y-4 text-sm leading-relaxed">
+            <p>
+              <strong>Information Technology (IT)</strong> involves using computers, storage, communications, and related physical devices to create, process, store, and exchange electronic data and information (<strong>SO 1</strong>). In Section 1 of the CSEC® IT syllabus, core hardware/software fundamentals connect directly with information processing (<strong>SO 11–15</strong>), where raw data (facts from people, places, or things; hard/soft copy, turnaround, human- vs. machine-readable documents) is processed into meaningful information, checked via <em>validation</em> (sensible/rule checks: range, reasonableness, data type, consistency, presence, format, length) and <em>verification</em> (accuracy checks: double entry, proofreading for typographical and transpositional errors), and stored using file access methods (sequential, serial, direct, random).
+            </p>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div class="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-teal-200/80 dark:border-teal-800/80">
+                <h3 class="font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider mb-1.5">SO 2 · Types of Computer Systems</h3>
+                <ul class="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                  <li><strong>Supercomputers (e.g., Cray):</strong> Extreme processing speed &amp; massive storage for climate/scientific modeling; stationary/non-portable.</li>
+                  <li><strong>Mainframes (e.g., IBM zEnterprise):</strong> High-volume transaction processing &amp; large centralized storage for banks/enterprises; fixed room/data-centre footprint.</li>
+                  <li><strong>Desktops:</strong> Moderate-to-high power, modular upgrades, large storage; stationary on a desk.</li>
+                  <li><strong>Mobile Devices (laptops, notebooks, netbooks, smartphones, tablets, game consoles):</strong> Portable/on-the-go use with battery power and balanced speed/storage.</li>
+                  <li><strong>Embedded Devices (microwave, car ignition, answering machine controllers):</strong> Dedicated single-purpose controllers with compact firmware; built into host appliances.</li>
+                </ul>
+              </div>
+
+              <div class="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-teal-200/80 dark:border-teal-800/80">
+                <h3 class="font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider mb-1.5">SO 3–5 · Hardware, IPOS &amp; Storage</h3>
+                <ul class="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                  <li><strong>IPOS Cycle:</strong> <em>Input</em> enters data → <em>Processing</em> (CPU: ALU + Control Unit) manipulates it → <em>Output</em> presents results → <em>Storage</em> retains data/instructions.</li>
+                  <li><strong>Primary Memory:</strong> <strong>RAM</strong> (volatile working memory, lost when power is off) vs. <strong>ROM</strong> (non-volatile read-only startup/firmware memory).</li>
+                  <li><strong>Secondary Storage &amp; Units:</strong> Hard disk, magnetic tape, flash drive, memory card, CD/DVD/Blu-Ray; measured in bits, bytes (8 bits), KB, MB, GB, TB.</li>
+                  <li><strong>Cloud vs. Local Storage:</strong> Cloud offers remote access &amp; scalable capacity but depends on Internet/provider security; local offers fast direct access &amp; offline control.</li>
+                </ul>
+              </div>
+
+              <div class="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-teal-200/80 dark:border-teal-800/80">
+                <h3 class="font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider mb-1.5">SO 6 &amp; SO 8 · I/O Devices &amp; Interfaces</h3>
+                <ul class="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                  <li><strong>Input:</strong> OMR, OCR, MICR, mouse/pointing devices, joystick, bar code reader, document scanner, light-pen, touch terminals, touch screens (tablets, POS, ATM), keyboard, digital camera, biometric systems, sensors, remote control, sound capture, webcam.</li>
+                  <li><strong>Visual &amp; Audible Output:</strong> Monitors; laser, inkjet, dot matrix (multi-part carbon forms), thermal (receipts/labels), plotters (CAD/drawings), 3D printers; microfilm; speakers, headphones, earphones.</li>
+                  <li><strong>Interfaces:</strong> Hardware (touch screens, specialized keyboards) and Software (CLI, menu-driven, GUI, touch) — balanced for speed, learning curve, and screen/hardware needs.</li>
+                </ul>
+              </div>
+
+              <div class="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-teal-200/80 dark:border-teal-800/80">
+                <h3 class="font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider mb-1.5">SO 7, SO 9 &amp; SO 10 · Software, Specs &amp; Faults</h3>
+                <ul class="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+                  <li><strong>Software:</strong> <em>System</em> (OS manages hardware/resources; utilities maintain/protect) vs. <em>Application</em> (general-purpose, special-purpose, integrated suites; off-the-shelf, custom-written, customized).</li>
+                  <li><strong>Suitability (SO 9):</strong> Match CPU speed, RAM, fast/large storage, software, and I/O to tasks like gaming, web browsing, graphic design, video editing, or desktop publishing.</li>
+                  <li><strong>Basic Troubleshooting (SO 10):</strong> Check loose cables, adjust monitor brightness/contrast/input controls, replace empty/clogged printer cartridges, and reseat/replace loose or dead batteries.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        `
+      },
+      workedSteps: {
+        title: 'Worked Exam Walkthroughs (SO 3, SO 4 & SO 9)',
+        equationHtml: 'Storage Conversion &amp; System Specification Evaluation',
+        steps: [
+          {
+            heading: 'Example A (SO 3): Converting Secondary Storage Units',
+            bodyHtml: `<p class="text-slate-700 dark:text-slate-300 mb-2">A student has a <strong>2 GB</strong> flash drive and needs to store video clips that are <strong>512 MB</strong> each. How many full clips can fit?</p>
+                       <p class="font-mono bg-slate-50 dark:bg-slate-800 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200">2 GB = 2 × 1024 MB = 2048 MB &nbsp;⇒&nbsp; 2048 ÷ 512 = 4 clips (before OS/file overhead)</p>`
+          },
+          {
+            heading: 'Example B (SO 4 & SO 6): Mapping an ATM Transaction to IPOS',
+            bodyHtml: `<p class="text-slate-700 dark:text-slate-300"><strong>Input:</strong> Card inserted + PIN &amp; amount entered via keypad/touch screen. <strong>Processing:</strong> CPU/bank system validates PIN &amp; checks balance. <strong>Storage:</strong> Account ledger updated. <strong>Output:</strong> Cash dispensed, screen message shown, receipt printed.</p>`
+          },
+          {
+            heading: 'Example C (SO 9): Matching System Specs to Video Editing vs. Web Browsing',
+            bodyHtml: `<p class="text-slate-700 dark:text-slate-300">Video editing requires a faster multi-core CPU, higher RAM (e.g., 16 GB+), and large high-speed storage for media files, whereas basic web browsing and document tasks require far fewer resources.</p>`
+          }
+        ]
+      },
+      // Interactive lab slot points to our Pro-gated hub renderer so free vs. Pro gating is immediately visible
+      interactiveLab: {
+        type: 'renderer',
+        rendererId: 'section1-pro-hub'
+      },
+      checkpointQuiz: [
+        {
+          q: '1. (SO 2) Which computer system is designed primarily for massive high-speed scientific/weather simulations rather than everyday office tasks?',
+          opts: ['Supercomputer', 'Smartphone', 'POS Touch Terminal', 'Microwave Controller'],
+          ans: 0
+        },
+        {
+          q: '2. (SO 3) Which statement correctly compares RAM and ROM?',
+          opts: [
+            'RAM is non-volatile; ROM is cleared when power is turned off',
+            'RAM is volatile working memory; ROM holds non-volatile startup/firmware data',
+            'Both RAM and ROM are secondary magnetic storage devices',
+            'ROM is faster external backup tape'
+          ],
+          ans: 1
+        },
+        {
+          q: '3. (SO 6) Which output device is best suited for producing large, high-precision architectural or engineering drawings?',
+          opts: ['Plotter', 'Earphones', 'Bar code reader', 'Webcam'],
+          ans: 0
+        },
+        {
+          q: '4. (SO 7) Which category of software manages hardware resources and provides a platform for other programs to run?',
+          opts: ['Operating System (System Software)', 'Off-the-shelf spreadsheet', 'Web browser plugin', 'Printer cartridge'],
+          ans: 0
+        },
+        {
+          q: '5. (SO 10) A desktop screen is completely black even though the power LED is on. What is a sensible first hardware check?',
+          opts: [
+            'Reformat the hard drive',
+            'Check for a loose monitor/video cable or improperly adjusted monitor controls',
+            'Install a new database management system',
+            'Replace the keyboard'
+          ],
+          ans: 1
+        }
+      ]
+    });
+
+    // Modular hook for the second Section 1 syllabus sub-topic (SO 11–15)
+    registerTopicContent('it', 'section-1', 'data-validation-and-verification', {
+      objectives: [
+        '<strong>SO 11:</strong> Distinguish between data and information, identify sources (people, places, things), and classify document types (turnaround, human-readable, machine-readable, hard copy, soft copy).',
+        '<strong>SO 12:</strong> Evaluate online information for authenticity, currency, relevance, and bias.',
+        '<strong>SO 13–14:</strong> Differentiate between validation and verification; select range, reasonableness, data type, consistency, presence, format, and length checks (validation) and double entry or proofreading for typographical/transpositional errors (verification).',
+        '<strong>SO 15:</strong> Select sequential, serial, direct, or random file access for archiving, payroll, and real-time systems.'
+      ],
+      conceptSummary: {
+        title: 'Information Processing Fundamentals Bridge (SO 11–15)',
+        bodyHtml: 'Raw <strong>data</strong> becomes meaningful <strong>information</strong> after processing. <strong>Validation</strong> checks whether input follows sensible rules (e.g., age between 10 and 20), while <strong>verification</strong> ensures data matches the source accurately (e.g., double entry or proofreading).'
       }
     });
 
-    /*
-     * EXAMPLE: How to add a single component later when it's ready:
-     *
-     * mergeComponent('math', 'module-1', 'consumer-arithmetic', 'objectives', [
-     *   'Calculate profit, loss, and percentage profit/loss.',
-     *   'Compute simple interest, compound interest, and hire purchase.'
-     * ]);
-     */
+    // =========================================================================
+    // PRO-GATED MODULES (Games, Interactive Activities & Past Paper Solutions)
+    // Placed in the paid section ("Student Pro" / #/pricing) with a preview toggle
+    // =========================================================================
+    registerProModule('it', 'section-1', 'hardware-and-software', {
+      title: 'Pro Lab: Games, Interactive Activities & CSEC® Past Paper Solutions',
+      subtitle: 'Unlocked with Student Pro — Includes IPOS & Device Game, System Spec & Troubleshooting Activity, and Worked CSEC®-Style Exam Solutions.',
+      game: {
+        title: 'Mini-Game: CSEC® Fundamentals & IPOS Rapid Match',
+        description: 'Score points by matching real-world scenarios to the right computer type, I/O device, or storage concept (SO 2, SO 5, SO 6).'
+      },
+      activity: {
+        title: 'Interactive Activity: System Spec Evaluator & Troubleshooting Lab',
+        description: 'Test your judgment on suitability for specific tasks (SO 9) and basic hardware faults (SO 10).'
+      },
+      pastPaperSolutions: [
+        {
+          id: 'pp-1',
+          paperTag: 'Paper 01 Style · Multiple-Choice Walkthrough (SO 3 & SO 6)',
+          question: 'A cashier at a retail store scans items using a laser scanner and prints a customer receipt on a roll printer, while storing daily totals on a local hard drive and cloud backup. Which combination best describes the devices and storage used?',
+          markingPoints: [
+            '<strong>Input &amp; Output (SO 6):</strong> Bar code/laser scanner acts as an input device; receipt printer produces visual/hard-copy output.',
+            '<strong>Storage (SO 3 &amp; SO 5):</strong> Local hard drive provides fast on-site storage; cloud storage provides off-site/remote backup accessible over the Internet.'
+          ],
+          finalAnswer: 'Scanner = Input, Receipt Printer = Output, Local + Cloud = Dual Storage redundancy.'
+        },
+        {
+          id: 'pp-2',
+          paperTag: 'Paper 02 Style · Structured Question Breakdown (SO 2, SO 7 & SO 9)',
+          question: '(a) State TWO differences between system software and application software. (b) A graphic designer needs a computer for heavy photo/video editing and layout work. Recommend TWO hardware specifications to upgrade and explain why.',
+          markingPoints: [
+            '<strong>Part (a) — Software Roles (SO 7):</strong> System software (such as the Operating System and utility programs) manages computer hardware and system resources, whereas application software helps users perform specific tasks (e.g., word processing, spreadsheets, design).',
+            '<strong>Part (b) — System Suitability (SO 9):</strong> Increasing <strong>RAM</strong> allows large media files and multiple design applications to run smoothly without slow swapping; a faster <strong>CPU</strong> and high-capacity/fast <strong>secondary storage</strong> speed up rendering and store large project files.'
+          ],
+          finalAnswer: 'Clear distinction between System vs. Application software + justified RAM/CPU/Storage upgrades.'
+        },
+        {
+          id: 'pp-3',
+          paperTag: 'Paper 02 Style · Troubleshooting & Info Processing Link (SO 10, SO 13 & SO 14)',
+          question: '(a) A student reports that an external monitor shows no image and a wireless laptop dies quickly after unplugging. Give ONE basic hardware check for each issue. (b) Explain the difference between validation and verification when entering student exam scores.',
+          markingPoints: [
+            '<strong>Part (a) — Troubleshooting (SO 10):</strong> Check that the monitor cable is firmly connected and monitor controls/input source are set properly; check/replace a loose or worn battery (or test on AC power).',
+            '<strong>Part (b) — Validation vs. Verification (SO 13–14):</strong> <em>Validation</em> checks that entered scores meet sensible rules (e.g., range check 0–100, numeric data type), while <em>verification</em> checks that the value entered matches the original mark sheet accurately (e.g., double entry or proofreading).'
+          ],
+          finalAnswer: 'Cable/control check + battery check; rule-checking (validation) vs. accuracy-checking (verification).'
+        }
+      ]
+    });
 
     // =========================================================================
-    // 6. THEME
+    // 6. THEME & PRO PREVIEW TOGGLE
     // =========================================================================
     function initTheme() {
       const saved = localStorage.getItem('cee-theme');
@@ -673,6 +876,13 @@
       const isDark = document.documentElement.classList.toggle('dark');
       localStorage.setItem('cee-theme', isDark ? 'dark' : 'light');
       showToast(isDark ? 'Dark mode enabled' : 'Light mode enabled');
+    }
+
+    function toggleProPreview() {
+      isProUser = !isProUser;
+      localStorage.setItem('cee-pro-preview', isProUser ? 'true' : 'false');
+      renderAll();
+      showToast(isProUser ? 'Student Pro preview unlocked (testing Pro content).' : 'Switched to Free Starter view (Pro content locked).');
     }
 
     // =========================================================================
@@ -837,9 +1047,8 @@
     }
 
     // =========================================================================
-    // 9. REUSABLE COMPONENT RENDERERS
+    // 9. REUSABLE COMPONENT RENDERERS + PRO GATING MODULE
     // =========================================================================
-
     function renderComingSoonCard(componentLabel, description) {
       return `
         <section class="bg-slate-50/80 dark:bg-slate-900/50 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-5 flex items-start gap-3.5">
@@ -891,8 +1100,8 @@
       const bodyCls = isMath ? 'text-emerald-900/90 dark:text-emerald-100/90' : 'text-teal-900/90 dark:text-teal-100/90';
       return `
         <section class="${boxCls} rounded-2xl border p-5">
-          <h2 class="font-bold ${titleCls} text-base mb-1.5">${conceptSummary.title || 'Concept Summary'}</h2>
-          <p class="text-sm ${bodyCls} leading-relaxed projector-text">${conceptSummary.bodyHtml}</p>
+          <h2 class="font-bold ${titleCls} text-base mb-2">${conceptSummary.title || 'Concept Summary'}</h2>
+          <div class="${bodyCls} projector-text">${conceptSummary.bodyHtml}</div>
         </section>
       `;
     }
@@ -923,9 +1132,12 @@
       `;
     }
 
-    function renderInteractiveLabSection(interactiveLab) {
+    function renderInteractiveLabSection(interactiveLab, modSlug, topicSlug) {
       if (!interactiveLab) {
         return renderComingSoonCard('Interactive Lab', 'A hands-on interactive tool for this topic can be plugged in using registerLabRenderer() when ready.');
+      }
+      if (interactiveLab.rendererId === 'section1-pro-hub') {
+        return renderSection1ProHub(modSlug, topicSlug);
       }
       if (interactiveLab.type === 'renderer' && typeof labRenderers[interactiveLab.rendererId] === 'function') {
         return labRenderers[interactiveLab.rendererId]();
@@ -936,13 +1148,203 @@
       return renderComingSoonCard('Interactive Lab', `Lab renderer "${interactiveLab.rendererId || 'unknown'}" has not been registered yet.`);
     }
 
+    // ==================== PRO-GATED SECTION 1 HUB ====================
+    function renderSection1ProHub(modSlug, topicSlug) {
+      const proData = getProModule(currentSubject, modSlug, topicSlug);
+      if (!proData) return '';
+
+      const previewBar = `
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-amber-200/70 dark:border-amber-800/60">
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold uppercase tracking-wider">Student Pro Section</span>
+            <span class="text-xs font-semibold text-slate-600 dark:text-slate-400">Status: ${isProUser ? 'Unlocked (Pro Preview)' : 'Free Tier (Locked)'}</span>
+          </div>
+          <button onclick="toggleProPreview()" class="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors">
+            ${isProUser ? 'Preview Free (Lock) View' : 'Preview Unlocked Pro View'}
+          </button>
+        </div>
+      `;
+
+      if (!isProUser) {
+        return `
+          <section class="rounded-2xl border-2 border-amber-300/80 dark:border-amber-700/70 bg-gradient-to-br from-amber-50/70 via-white to-slate-50 dark:from-slate-900 dark:via-slate-900 dark:to-amber-950/20 p-5 sm:p-6 shadow-sm">
+            ${previewBar}
+            <div class="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-5">
+              <div>
+                <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">${proData.title}</h2>
+                <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">${proData.subtitle}</p>
+              </div>
+              <button onclick="navigateToPricing()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition-colors shrink-0 flex items-center gap-1.5">
+                <span>Unlock with Student Pro</span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
+              </button>
+            </div>
+
+            <!-- Preview Cards for the 3 Pro Components -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div class="p-4 rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 block mb-1">1 · Interactive Game</span>
+                <h3 class="font-bold text-sm text-slate-900 dark:text-white">${proData.game.title}</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${proData.game.description}</p>
+              </div>
+
+              <div class="p-4 rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 block mb-1">2 · Interactive Activity</span>
+                <h3 class="font-bold text-sm text-slate-900 dark:text-white">${proData.activity.title}</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${proData.activity.description}</p>
+              </div>
+
+              <div class="p-4 rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block mb-1">3 · Past Paper Solutions</span>
+                <h3 class="font-bold text-sm text-slate-900 dark:text-white">CSEC® Paper 01 &amp; 02 Style Walkthroughs</h3>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">${proData.pastPaperSolutions.length} worked exam-style questions with marking-point breakdowns (independent practice aligned to CXC® IT Section 1).</p>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      // Unlocked Pro View: Game + Interactive Activity + Past Paper Solutions
+      const currentChallenge = iposGameChallenges[iposGameState.round % iposGameChallenges.length];
+
+      return `
+        <section class="rounded-2xl border-2 border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-6">
+          ${previewBar}
+          <div>
+            <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">${proData.title}</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Independent CSEC®-aligned practice resources (not affiliated with CXC®).</p>
+          </div>
+
+          <!-- 1. PRO GAME: IPOS & Fundamentals Rapid Match -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">Interactive Game · ${currentChallenge.stage}</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-xs font-mono font-bold">Score: ${iposGameState.score}</span>
+            </div>
+            <p class="text-sm font-semibold text-slate-900 dark:text-white mb-3">${currentChallenge.prompt}</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              ${currentChallenge.options.map((opt, idx) => `
+                <button onclick="answerIposGame(${idx})" class="text-left px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-teal-500 text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 transition-colors">
+                  ${opt}
+                </button>
+              `).join('')}
+            </div>
+            <div id="iposGameFeedback" class="${iposGameState.answered ? '' : 'hidden'} mt-3 p-3 rounded-xl text-xs sm:text-sm ${iposGameState.lastCorrect ? 'bg-emerald-50 text-emerald-900 border border-emerald-200' : 'bg-rose-50 text-rose-900 border border-rose-200'}">
+              ${iposGameState.answered ? `<strong>${iposGameState.lastCorrect ? 'Correct!' : 'Not quite.'}</strong> ${currentChallenge.explain}` : ''}
+            </div>
+            <div class="mt-3">
+              <button onclick="nextIposGameRound()" class="px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-teal-600 text-white text-xs font-semibold hover:opacity-95 transition-opacity">
+                Next Challenge →
+              </button>
+            </div>
+          </div>
+
+          <!-- 2. PRO INTERACTIVE ACTIVITY: System Spec & Troubleshooting Simulator -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 block mb-1">Interactive Activity · Suitability &amp; Troubleshooting</span>
+            <h3 class="font-bold text-slate-900 dark:text-white text-base mb-3">${proData.activity.title}</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Scenario (SO 9 Suitability)</label>
+                <select id="proScenarioSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-white">
+                  <option value="video">4K Video Editing &amp; Timeline Rendering</option>
+                  <option value="cad">Architectural Plotter &amp; CAD Drafting</option>
+                  <option value="pos">Retail POS &amp; Bar Code / Thermal Receipt Setup</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Hardware Fault to Diagnose (SO 10)</label>
+                <select id="proFaultSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-white">
+                  <option value="cable">Faint/flickering display or loose video cable</option>
+                  <option value="cartridge">Streaky or faded printed pages</option>
+                  <option value="battery">Laptop shuts off immediately off AC power</option>
+                </select>
+              </div>
+            </div>
+            <button onclick="evaluateProActivity()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold transition-colors">
+              Evaluate Spec &amp; Fault Fix
+            </button>
+            <div id="proActivityResult" class="hidden mt-3 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs sm:text-sm text-slate-800 dark:text-slate-200 space-y-1.5"></div>
+          </div>
+
+          <!-- 3. PRO PAST PAPER STYLE WORKED SOLUTIONS -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <h3 class="font-bold text-slate-900 dark:text-white text-base">CSEC®-Style Past Paper Solutions (Paper 01 &amp; Paper 02 Practice)</h3>
+              <span class="text-[11px] text-slate-500 dark:text-slate-400">Original exam-style questions aligned to CXC 30/G/SYLL 17</span>
+            </div>
+            <div class="divide-y divide-slate-200 dark:divide-slate-700 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+              ${proData.pastPaperSolutions.map((sol, idx) => `
+                <div class="bg-white dark:bg-slate-900">
+                  <button onclick="toggleAccordion('pro-sol-${idx}')" class="w-full p-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors flex items-start justify-between gap-3">
+                    <div>
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block mb-1">${sol.paperTag}</span>
+                      <p class="text-sm font-semibold text-slate-900 dark:text-white">${sol.question}</p>
+                    </div>
+                    <svg id="pro-sol-${idx}-icon" class="w-4 h-4 text-slate-400 transition-transform shrink-0 mt-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                  </button>
+                  <div id="pro-sol-${idx}" class="hidden px-4 pb-4 pt-1 bg-slate-50/70 dark:bg-slate-800/40 text-xs sm:text-sm space-y-2">
+                    <ul class="list-disc pl-5 space-y-1 text-slate-700 dark:text-slate-300">
+                      ${sol.markingPoints.map(mp => `<li>${mp}</li>`).join('')}
+                    </ul>
+                    <p class="font-mono text-xs p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200">
+                      Key Takeaway: ${sol.finalAnswer}
+                    </p>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function answerIposGame(chosenIdx) {
+      const challenge = iposGameChallenges[iposGameState.round % iposGameChallenges.length];
+      if (!iposGameState.answered) {
+        iposGameState.answered = true;
+        iposGameState.lastCorrect = chosenIdx === challenge.ans;
+        if (iposGameState.lastCorrect) iposGameState.score += 10;
+      }
+      renderAll();
+    }
+
+    function nextIposGameRound() {
+      iposGameState.round += 1;
+      iposGameState.answered = false;
+      iposGameState.lastCorrect = null;
+      renderAll();
+    }
+
+    function evaluateProActivity() {
+      const scen = document.getElementById('proScenarioSelect')?.value;
+      const fault = document.getElementById('proFaultSelect')?.value;
+      const box = document.getElementById('proActivityResult');
+      if (!box) return;
+
+      const specAdvice = {
+        video: '<strong>Suitability (SO 9):</strong> Prioritize a strong multi-core CPU, generous RAM (e.g., 16 GB+), and fast high-capacity secondary storage (SSD + large archive/cloud) to handle large video streams smoothly.',
+        cad: '<strong>Suitability (SO 9):</strong> Pair capable graphics/processing hardware and high-resolution display/plotter output for crisp technical plans and drawings.',
+        pos: '<strong>Suitability (SO 9 &amp; SO 6):</strong> Use a touch screen or bar code/POS input with a thermal/receipt printer and reliable network/cloud sync for fast checkout.'
+      }[scen];
+
+      const faultAdvice = {
+        cable: '<strong>Troubleshooting (SO 10):</strong> Reseat video/power cables securely and check monitor brightness/contrast/input source settings.',
+        cartridge: '<strong>Troubleshooting (SO 10):</strong> Inspect/replace low or clogged ink/toner cartridges and run a print-head/cartridge check.',
+        battery: '<strong>Troubleshooting (SO 10):</strong> Check battery seating/contacts or test with AC power; a degraded/dead battery may need replacement.'
+      }[fault];
+
+      box.innerHTML = `<p>${specAdvice}</p><p>${faultAdvice}</p>`;
+      box.classList.remove('hidden');
+    }
+
     function renderCheckpointQuizSection(quizItems) {
       if (!quizItems || !quizItems.length) {
         return renderComingSoonCard('Checkpoint Quiz', 'Practice checkpoint questions for this topic will appear here once added.');
       }
       return `
         <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6">
-          <h2 class="font-bold text-slate-900 dark:text-white text-base mb-4">Quick ${quizItems.length}-Question Checkpoint</h2>
+          <h2 class="font-bold text-slate-900 dark:text-white text-base mb-4">Quick ${quizItems.length}-Question Checkpoint (Free)</h2>
           <div class="space-y-4">
             ${quizItems.map((item) => `
               <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700">
@@ -1098,7 +1500,7 @@
     }
 
     // =========================================================================
-    // 10. BUILT-IN INTERACTIVE LABS
+    // 10. BUILT-IN INTERACTIVE LABS (Math & IT Section 7)
     // =========================================================================
     function renderQuadraticStepSolverLab() {
       return `
@@ -1212,7 +1614,6 @@
       `;
     }
 
-    // Lab Handlers
     function generateMathProblem() {
       mathBankIdx = (mathBankIdx + 1) % mathPracticeBank.length;
       quadProblem = mathPracticeBank[mathBankIdx];
@@ -1451,7 +1852,7 @@
                 <span class="text-xs text-slate-500 dark:text-slate-400">/ forever</span>
               </div>
               <ul class="space-y-3 text-sm text-slate-600 dark:text-slate-300 flex-1">
-                <li class="flex items-start gap-2"><span class="text-emerald-500 font-bold">✓</span> Core syllabus summaries</li>
+                <li class="flex items-start gap-2"><span class="text-emerald-500 font-bold">✓</span> Core syllabus summaries &amp; objectives</li>
                 <li class="flex items-start gap-2"><span class="text-emerald-500 font-bold">✓</span> Sample interactive StepSolver &amp; trace lab</li>
                 <li class="flex items-start gap-2"><span class="text-emerald-500 font-bold">✓</span> Official cxc.org &amp; CXC Store links</li>
                 <li class="flex items-start gap-2"><span class="text-emerald-500 font-bold">✓</span> Free PDF Topic Summary Sheets</li>
@@ -1464,18 +1865,18 @@
             <div class="rounded-2xl bg-emerald-50/40 dark:bg-emerald-950/20 border-2 border-emerald-500 p-6 flex flex-col relative shadow-md">
               <span class="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold uppercase tracking-wider">Most Popular</span>
               <h2 class="font-bold text-slate-900 dark:text-white text-lg">Student Pro</h2>
-              <p class="text-xs text-slate-600 dark:text-slate-400 mt-1">Complete exam readiness for Math &amp; IT</p>
+              <p class="text-xs text-slate-600 dark:text-slate-400 mt-1">Games, interactive labs &amp; past-paper solutions</p>
               <div class="mt-5 mb-6">
                 <span class="text-4xl font-extrabold text-slate-900 dark:text-white">$9</span>
                 <span class="text-xs text-slate-500 dark:text-slate-400">/ month (USD)</span>
               </div>
               <ul class="space-y-3 text-sm text-slate-700 dark:text-slate-200 flex-1">
                 <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Everything in Free Starter</li>
-                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Unlimited Quadratic StepSolver &amp; Trace Labs</li>
-                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Full PDF Worksheets + worked solution keys</li>
-                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Progress tracking &amp; SBA checklists</li>
+                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Topic games &amp; interactive spec/fault labs</li>
+                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> CSEC®-style past paper worked solutions</li>
+                <li class="flex items-start gap-2"><span class="text-emerald-600 dark:text-emerald-400 font-bold">✓</span> Full PDF Worksheets &amp; solution keys</li>
               </ul>
-              <button onclick="showToast('Student Pro 7-day trial preview triggered!')" class="mt-7 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition-colors">
+              <button onclick="isProUser = true; localStorage.setItem('cee-pro-preview', 'true'); navigateHome(); showToast('Student Pro trial activated! Pro labs unlocked.')" class="mt-7 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition-colors">
                 Start 7-Day Free Trial
               </button>
             </div>
@@ -1558,7 +1959,7 @@
           renderObjectivesSection(topicContent.objectives, isMath),
           renderConceptSummarySection(topicContent.conceptSummary, isMath),
           renderWorkedExampleSection(topicContent.workedSteps),
-          renderInteractiveLabSection(topicContent.interactiveLab),
+          renderInteractiveLabSection(topicContent.interactiveLab, modObj.slug, topicObj.slug),
           renderCheckpointQuizSection(topicContent.checkpointQuiz)
         ].join('');
       }
